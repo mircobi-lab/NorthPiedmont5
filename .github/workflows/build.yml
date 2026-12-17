@@ -80,15 +80,27 @@ jobs:
         if: env.FIRMA == 'true'
         run: |
           cd "$R"
+          # entitlements scritte qui, cosi' non passa la get-task-allow (debug) messa da Xcode, che Apple rifiuta.
+          # Solo l'app autonoma ne ha bisogno: accesso all'ingresso audio. I plugin usano quelle della DAW.
+          ENT="$RUNNER_TEMP/app.entitlements"
+          cat > "$ENT" <<'XML'
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0"><dict>
+            <key>com.apple.security.device.audio-input</key><true/>
+          </dict></plist>
+          XML
+          sed -i '' 's/^ *//' "$ENT"
+          plutil -lint "$ENT"
+          for B in "VST3/NorthPiedmont5.vst3" "AU/NorthPiedmont5.component"; do
+            codesign --force --options runtime --timestamp --keychain "$KC" --sign "$APP_ID" "$B"
+          done
+          codesign --force --options runtime --timestamp --keychain "$KC" --entitlements "$ENT" --sign "$APP_ID" "Standalone/NorthPiedmont5.app"
           for B in "VST3/NorthPiedmont5.vst3" "AU/NorthPiedmont5.component" "Standalone/NorthPiedmont5.app"; do
-            # conserva le entitlements che JUCE ha messo in compilazione (es. microfono per l'app)
-            ENT="$RUNNER_TEMP/$(basename "$B").entitlements"
-            codesign -d --entitlements - --xml "$B" > "$ENT" 2>/dev/null || true
-            # get-task-allow (debug) va tolta, altrimenti Apple rifiuta la notarizzazione
-            [ -s "$ENT" ] && plutil -remove com.apple.security.get-task-allow "$ENT" 2>/dev/null || true
-            if [ -s "$ENT" ]; then EARG=(--entitlements "$ENT"); else EARG=(); fi
-            codesign --force --options runtime --timestamp --keychain "$KC" "${EARG[@]}" --sign "$APP_ID" "$B"
             codesign --verify --strict --verbose=2 "$B"
+            if codesign -d --entitlements - "$B" 2>/dev/null | grep -q get-task-allow; then
+              echo "::error::$B ha ancora get-task-allow"; exit 1
+            fi
           done
 
       - name: Notarizza i plugin e l'app, poi pinza il ticket
