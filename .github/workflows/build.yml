@@ -1,5 +1,7 @@
 # Compila MBStudio91 NorthPiedmont5 su GitHub a ogni aggiornamento del ramo main:
-#  - Mac: VST3 + AU + app, binario universale (Apple Silicon e Intel), firma ad hoc, controllo con pluginval
+#  - Mac: VST3 + AU + app, binario universale (Apple Silicon e Intel), controllo con pluginval.
+#    Sul ramo main, se ci sono i secret Apple, firma Developer ID, notarizzazione Apple e installer .pkg;
+#    altrimenti firma ad hoc come prima.
 #  - Windows: VST3 + app (x64)
 # I file pronti vengono pubblicati nella pagina "Releases" del repository: non serve scaricare i sorgenti.
 name: build
@@ -16,30 +18,150 @@ jobs:
   mac:
     name: macOS universale
     runs-on: macos-15
+    env:
+      # firma vera solo sul ramo main e solo se i secret ci sono
+      FIRMA: ${{ github.ref == 'refs/heads/main' && secrets.MACOS_CERT_P12 != '' && secrets.APPLE_APP_PASSWORD != '' && secrets.APPLE_TEAM_ID != '' }}
+      VERSIONE: 0.1.${{ github.run_number }}
+      R: build/NorthPiedmont5_artefacts/Release
     steps:
       - uses: actions/checkout@v4
       - name: Configura
         run: cmake -S . -B build -G Xcode -DCMAKE_OSX_ARCHITECTURES="arm64;x86_64" -DCMAKE_OSX_DEPLOYMENT_TARGET=11.0
       - name: Compila
         run: cmake --build build --config Release --target NorthPiedmont5_VST3 NorthPiedmont5_AU NorthPiedmont5_Standalone -- -quiet
-      - name: Firma ad hoc e comprimi
+      - name: Controllo con pluginval
         run: |
-          cd "build/NorthPiedmont5_artefacts/Release"
+          curl -sSL -o pv.zip https://github.com/Tracktion/pluginval/releases/download/v1.0.4/pluginval_macOS.zip
+          unzip -q pv.zip
+          ./pluginval.app/Contents/MacOS/pluginval --strictness-level 10 --validate-in-process --skip-gui-tests "$R/VST3/NorthPiedmont5.vst3"
+
+      # ---------- senza secret: firma ad hoc come prima ----------
+      - name: Firma ad hoc e comprimi
+        if: env.FIRMA != 'true'
+        run: |
+          cd "$R"
           codesign --force --deep -s - "VST3/NorthPiedmont5.vst3"
           codesign --force --deep -s - "AU/NorthPiedmont5.component"
           codesign --force --deep -s - "Standalone/NorthPiedmont5.app"
           ditto -c -k --keepParent "VST3/NorthPiedmont5.vst3"      "NorthPiedmont5-VST3-mac.zip"
           ditto -c -k --keepParent "AU/NorthPiedmont5.component"   "NorthPiedmont5-AU-mac.zip"
           ditto -c -k --keepParent "Standalone/NorthPiedmont5.app" "NorthPiedmont5-App-mac.zip"
-      - name: Controllo con pluginval
+
+      # ---------- con secret: Developer ID + notarizzazione ----------
+      - name: Portachiavi temporaneo con i certificati
+        if: env.FIRMA == 'true'
+        env:
+          MACOS_CERT_P12: ${{ secrets.MACOS_CERT_P12 }}
+          MACOS_CERT_PASSWORD: ${{ secrets.MACOS_CERT_PASSWORD }}
         run: |
-          curl -sSL -o pv.zip https://github.com/Tracktion/pluginval/releases/download/v1.0.4/pluginval_macOS.zip
-          unzip -q pv.zip
-          ./pluginval.app/Contents/MacOS/pluginval --strictness-level 10 --validate-in-process --skip-gui-tests "build/NorthPiedmont5_artefacts/Release/VST3/NorthPiedmont5.vst3"
+          KC="$RUNNER_TEMP/firma.keychain-db"
+          KCPW="$(uuidgen)"
+          echo "$MACOS_CERT_P12" | base64 --decode > "$RUNNER_TEMP/cert.p12"
+          curl -sSL -o "$RUNNER_TEMP/DeveloperIDG2CA.cer" https://www.apple.com/certificateauthority/DeveloperIDG2CA.cer
+          security create-keychain -p "$KCPW" "$KC"
+          security set-keychain-settings -lut 21600 "$KC"
+          security unlock-keychain -p "$KCPW" "$KC"
+          security import "$RUNNER_TEMP/cert.p12" -P "$MACOS_CERT_PASSWORD" -A -f pkcs12 -k "$KC"
+          security import "$RUNNER_TEMP/DeveloperIDG2CA.cer" -k "$KC" || true
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$KCPW" "$KC" > /dev/null
+          security list-keychains -d user -s "$KC" $(security list-keychains -d user | tr -d '"')
+          rm -f "$RUNNER_TEMP/cert.p12"
+          APP_ID="$(security find-identity -v -p codesigning "$KC" | grep 'Developer ID Application' | head -1 | sed -E 's/.*"(.*)"/\1/')"
+          INST_ID="$(security find-identity -v "$KC" | grep 'Developer ID Installer' | head -1 | sed -E 's/.*"(.*)"/\1/')"
+          if [ -z "$APP_ID" ] || [ -z "$INST_ID" ]; then
+            echo "::error::Nel .p12 non trovo Developer ID Application e Developer ID Installer"
+            security find-identity -v "$KC"
+            exit 1
+          fi
+          echo "Firma con: $APP_ID / $INST_ID"
+          { echo "KC=$KC"; echo "APP_ID=$APP_ID"; echo "INST_ID=$INST_ID"; } >> "$GITHUB_ENV"
+
+      - name: Firma Developer ID (hardened runtime)
+        if: env.FIRMA == 'true'
+        run: |
+          cd "$R"
+          for B in "VST3/NorthPiedmont5.vst3" "AU/NorthPiedmont5.component" "Standalone/NorthPiedmont5.app"; do
+            # conserva le entitlements che JUCE ha messo in compilazione (es. microfono per l'app)
+            ENT="$RUNNER_TEMP/$(basename "$B").entitlements"
+            codesign -d --entitlements - --xml "$B" > "$ENT" 2>/dev/null || true
+            # get-task-allow (debug) va tolta, altrimenti Apple rifiuta la notarizzazione
+            [ -s "$ENT" ] && plutil -remove com.apple.security.get-task-allow "$ENT" 2>/dev/null || true
+            if [ -s "$ENT" ]; then EARG=(--entitlements "$ENT"); else EARG=(); fi
+            codesign --force --options runtime --timestamp --keychain "$KC" "${EARG[@]}" --sign "$APP_ID" "$B"
+            codesign --verify --strict --verbose=2 "$B"
+          done
+
+      - name: Notarizza i plugin e l'app, poi pinza il ticket
+        if: env.FIRMA == 'true'
+        env:
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          APPLE_APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
+        run: |
+          cd "$R"
+          mkdir -p notar
+          ditto VST3/NorthPiedmont5.vst3 notar/NorthPiedmont5.vst3
+          ditto AU/NorthPiedmont5.component notar/NorthPiedmont5.component
+          ditto Standalone/NorthPiedmont5.app notar/NorthPiedmont5.app
+          ditto -c -k --keepParent notar "$RUNNER_TEMP/notar.zip"
+          OUT="$(xcrun notarytool submit "$RUNNER_TEMP/notar.zip" --apple-id "$APPLE_ID" --team-id "$APPLE_TEAM_ID" --password "$APPLE_APP_PASSWORD" --wait --timeout 45m --output-format json)"
+          echo "$OUT"
+          STATO="$(echo "$OUT" | jq -r .status)"; ID="$(echo "$OUT" | jq -r .id)"
+          if [ "$STATO" != "Accepted" ]; then
+            xcrun notarytool log "$ID" --apple-id "$APPLE_ID" --team-id "$APPLE_TEAM_ID" --password "$APPLE_APP_PASSWORD"
+            echo "::error::Notarizzazione non accettata: $STATO"; exit 1
+          fi
+          xcrun stapler staple "VST3/NorthPiedmont5.vst3"
+          xcrun stapler staple "AU/NorthPiedmont5.component"
+          xcrun stapler staple "Standalone/NorthPiedmont5.app"
+          ditto -c -k --keepParent "VST3/NorthPiedmont5.vst3"      "NorthPiedmont5-VST3-mac.zip"
+          ditto -c -k --keepParent "AU/NorthPiedmont5.component"   "NorthPiedmont5-AU-mac.zip"
+          ditto -c -k --keepParent "Standalone/NorthPiedmont5.app" "NorthPiedmont5-App-mac.zip"
+
+      - name: Installer .pkg firmato e notarizzato
+        if: env.FIRMA == 'true'
+        env:
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          APPLE_APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
+        run: |
+          cd "$R"
+          pacchetto () { # $1 nome, $2 bundle, $3 cartella di destinazione
+            rm -rf "stage/$1"; mkdir -p "stage/$1"
+            ditto "$2" "stage/$1/$(basename "$2")"
+            pkgbuild --analyze --root "stage/$1" "stage/$1.plist"
+            plutil -replace 0.BundleIsRelocatable -bool NO "stage/$1.plist" || true
+            pkgbuild --root "stage/$1" --component-plist "stage/$1.plist" --install-location "$3" \
+              --identifier "fun.mbstudio91.northpiedmont5.$1" --version "$VERSIONE" "stage/$1.pkg"
+          }
+          pacchetto vst3 VST3/NorthPiedmont5.vst3 "/Library/Audio/Plug-Ins/VST3"
+          pacchetto au   AU/NorthPiedmont5.component "/Library/Audio/Plug-Ins/Components"
+          pacchetto app  Standalone/NorthPiedmont5.app "/Applications"
+          productbuild --identifier fun.mbstudio91.northpiedmont5 --version "$VERSIONE" \
+            --package stage/vst3.pkg --package stage/au.pkg --package stage/app.pkg \
+            --sign "$INST_ID" --keychain "$KC" --timestamp "NorthPiedmont5-mac.pkg"
+          pkgutil --check-signature "NorthPiedmont5-mac.pkg"
+          OUT="$(xcrun notarytool submit NorthPiedmont5-mac.pkg --apple-id "$APPLE_ID" --team-id "$APPLE_TEAM_ID" --password "$APPLE_APP_PASSWORD" --wait --timeout 45m --output-format json)"
+          echo "$OUT"
+          STATO="$(echo "$OUT" | jq -r .status)"; ID="$(echo "$OUT" | jq -r .id)"
+          if [ "$STATO" != "Accepted" ]; then
+            xcrun notarytool log "$ID" --apple-id "$APPLE_ID" --team-id "$APPLE_TEAM_ID" --password "$APPLE_APP_PASSWORD"
+            echo "::error::Notarizzazione del .pkg non accettata: $STATO"; exit 1
+          fi
+          xcrun stapler staple "NorthPiedmont5-mac.pkg"
+          spctl --assess --type install --verbose "NorthPiedmont5-mac.pkg"
+
+      - name: Togli il portachiavi temporaneo
+        if: always() && env.KC != ''
+        run: security delete-keychain "$KC" || true
+
       - uses: actions/upload-artifact@v4
         with:
           name: mac
-          path: build/NorthPiedmont5_artefacts/Release/*.zip
+          path: |
+            ${{ env.R }}/*.zip
+            ${{ env.R }}/*.pkg
+          if-no-files-found: error
 
   windows:
     name: Windows x64
@@ -110,28 +232,43 @@ jobs:
         with:
           path: dist
           merge-multiple: true
+      - name: Note della release
+        run: |
+          {
+          echo "Compilato automaticamente da GitHub dal commit ${{ github.sha }}."
+          echo
+          echo "**Mac** (Apple Silicon e Intel, macOS 11 o successivo)"
+          if [ -f dist/NorthPiedmont5-mac.pkg ]; then
+            echo "- NorthPiedmont5-mac.pkg: installer firmato e notarizzato da Apple. Doppio clic e installa VST3, AU e l'app in un colpo solo."
+            echo "- Oppure i singoli file, anche loro firmati e notarizzati:"
+            echo "  - NorthPiedmont5-VST3-mac.zip: estrai e copia in /Library/Audio/Plug-Ins/VST3/"
+            echo "  - NorthPiedmont5-AU-mac.zip: estrai e copia in /Library/Audio/Plug-Ins/Components/"
+            echo "  - NorthPiedmont5-App-mac.zip: versione autonoma, va in Applicazioni"
+          else
+            echo "- NorthPiedmont5-VST3-mac.zip: estrai e copia in ~/Library/Audio/Plug-Ins/VST3/"
+            echo "- NorthPiedmont5-AU-mac.zip: estrai e copia in ~/Library/Audio/Plug-Ins/Components/"
+            echo "- NorthPiedmont5-App-mac.zip: versione autonoma, va in Applicazioni"
+            echo "Questa versione non è firmata da Apple: dopo averla copiata, nel Terminale"
+            echo '`xattr -dr com.apple.quarantine ~/Library/Audio/Plug-Ins/VST3/"NorthPiedmont5.vst3" ~/Library/Audio/Plug-Ins/Components/"NorthPiedmont5.component" /Applications/"NorthPiedmont5.app"`'
+          fi
+          echo
+          echo "**Windows** (64 bit)"
+          echo '- NorthPiedmont5-VST3-win.zip: estrai e copia la cartella "NorthPiedmont5.vst3" in C:\Program Files\Common Files\VST3\'
+          echo "- NorthPiedmont5-App-win.zip: versione autonoma (NorthPiedmont5.exe)"
+          echo
+          echo "**Linux** (64 bit)"
+          echo "- NorthPiedmont5-VST3-linux.zip: estrai in ~/.vst3/"
+          echo "- NorthPiedmont5-App-linux.zip: versione autonoma"
+          } > note.md
+          cat note.md
       - uses: softprops/action-gh-release@v2
         with:
           tag_name: v0.1.${{ github.run_number }}
           target_commitish: ${{ github.sha }}
           make_latest: true
           name: MBStudio91 NorthPiedmont5 0.1.${{ github.run_number }}
-          body: |
-            Compilato automaticamente da GitHub dal commit ${{ github.sha }}.
-
-            **Mac** (Apple Silicon e Intel, macOS 11 o successivo)
-            - NorthPiedmont5-VST3-mac.zip: estrai e copia in ~/Library/Audio/Plug-Ins/VST3/
-            - NorthPiedmont5-AU-mac.zip: estrai e copia in ~/Library/Audio/Plug-Ins/Components/
-            - NorthPiedmont5-App-mac.zip: versione autonoma, va in Applicazioni
-            Il plugin non è firmato da Apple: dopo averlo copiato, nel Terminale
-            `xattr -dr com.apple.quarantine ~/Library/Audio/Plug-Ins/VST3/"NorthPiedmont5.vst3" ~/Library/Audio/Plug-Ins/Components/"NorthPiedmont5.component" /Applications/"NorthPiedmont5.app"`
-
-            **Windows** (64 bit)
-            - NorthPiedmont5-VST3-win.zip: estrai e copia la cartella "NorthPiedmont5.vst3" in C:\Program Files\Common Files\VST3\
-            - NorthPiedmont5-App-win.zip: versione autonoma (NorthPiedmont5.exe)
-
-            **Linux** (64 bit)
-            - NorthPiedmont5-VST3-linux.zip: estrai in ~/.vst3/
-            - NorthPiedmont5-App-linux.zip: versione autonoma
-          files: dist/*.zip
+          body_path: note.md
+          files: |
+            dist/*.zip
+            dist/*.pkg
           fail_on_unmatched_files: false
