@@ -35,6 +35,14 @@ const std::vector<Profile>& profiles()
             row (pr.slots, 'A', 21, 16);
             v.push_back (pr);
         }
+        {   // prima del profilo generico "launchkey": porte "Launchkey MK2 61 Launchkey MIDI" (Mac), "Launchkey MK2 61" (Windows)
+            Profile pr { "NOVATION LAUNCHKEY MK2 25/49/61", { "launchkey mk2" }, true,
+                         "INCONTROL SPENTO (LED INCONTROL SPENTI): MANOPOLE CC 21-28, FADER CC 41-48, MASTER CC 7", {} };
+            row (pr.slots, 'A', 21);
+            row (pr.slots, 'B', 41);
+            pr.slots.push_back ({ 'C', 7, 0, false, 7, Mode::absolute });   // fader master
+            v.push_back (pr);
+        }
         {
             Profile pr { "NOVATION LAUNCHKEY MK3 / MK4", { "launchkey" }, false,
                          "CUSTOM MODE: CONTROLLARE I CC IN NOVATION COMPONENTS", {} };
@@ -129,6 +137,22 @@ MidiMapper::MidiMapper (juce::AudioProcessor& p, const juce::String& pluginFolde
 MidiMapper::~MidiMapper() { cancelPendingUpdate(); }
 
 void MidiMapper::setBanks (std::array<juce::StringArray, 4> b) { banks = std::move (b); }
+
+void MidiMapper::retargetBanks (std::array<juce::StringArray, 4> nb)
+{
+    {
+        const juce::ScopedLock sl (lock);
+        for (auto& bnd : list)
+            for (int b = 0; b < 4; ++b)
+            {
+                const int i = banks[(size_t) b].indexOf (bnd.paramId);
+                if (i >= 0 && i < nb[(size_t) b].size()) { bnd.paramId = nb[(size_t) b][i]; break; }
+            }
+        banks = std::move (nb);
+    }
+    rebuildTable();
+    changed();
+}
 
 void MidiMapper::rebuildTable()
 {

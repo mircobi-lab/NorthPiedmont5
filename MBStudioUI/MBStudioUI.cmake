@@ -16,7 +16,7 @@ function(mbstudio_ui_add target)
             "${dir}/fonts/Antonio-Bold.ttf"
             "${dir}/brand/mbstudio91-logo.png"
             "${dir}/brand/mbstudio91-wordmark.png")
-    target_sources(${target} PRIVATE "${dir}/MBStudioLookAndFeel.cpp" "${dir}/MBStudioMidi.cpp" "${dir}/MBStudioAccess.cpp")
+    target_sources(${target} PRIVATE "${dir}/MBStudioLookAndFeel.cpp" "${dir}/MBStudioMidi.cpp" "${dir}/MBStudioAccess.cpp" "${dir}/MBStudioLaunchkey.cpp")
     if(APPLE)
         # impostazioni di Accessibilità del Mac e barra dei menu dell'app Standalone
         target_sources(${target} PRIVATE "${dir}/MBStudioAccess_mac.mm")

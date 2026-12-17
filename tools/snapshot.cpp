@@ -76,6 +76,32 @@ int main (int argc, char** argv)
         const bool restored = proc.morphCount (np5::msImp2) == before + 1;
         std::printf ("morph: base %s, energia %.3f -> %.3f %s, stato %s\n", ok ? "ok" : "ERRORE", off, on, on < off * .8 ? "ok" : "ERRORE", restored ? "ok" : "ERRORE");
     }
+    if (std::getenv ("NP5_TEST_LAUNCHKEY"))
+    {
+        // Launchkey MK2 senza tastiera: pad 2 (slot B), pad 9 (ON di A), tasto fader 3 (slot C), tondo giu'
+        proc.midiMap.applyProfile (0);
+        for (int i = 0; i < (int) mbstudio::midi::profiles().size(); ++i)
+            if (mbstudio::midi::profiles()[(size_t) i].name.contains ("MK2")) proc.midiMap.applyProfile (i);
+        proc.launchkey.pretendConnectedForTest();
+        juce::MidiBuffer m;
+        m.addEvent (juce::MidiMessage::noteOn (10, 41, (juce::uint8) 100), 0);
+        m.addEvent (juce::MidiMessage::noteOn (10, 36, (juce::uint8) 100), 1);
+        m.addEvent (juce::MidiMessage::controllerEvent (1, 21, 0), 2);
+        proc.processBlock (buf, m);
+        const int midiLeft = m.getNumEvents();
+        juce::MessageManager::getInstance()->runDispatchLoopUntil (300);
+        const bool bFocus = proc.focusSlot() == 1;
+        const bool aOff = proc.params.getRawParameterValue ("on")->load() < .5f;
+        // la manopola 1 (CC 21) ora comanda il filtro dello slot B
+        const auto* bind = proc.midiMap.bindingFor ("b_cutoff");
+        m.clear(); m.addEvent (juce::MidiMessage::controllerEvent (1, 53, 127), 0);
+        proc.processBlock (buf, m);
+        juce::MessageManager::getInstance()->runDispatchLoopUntil (300);
+        std::printf ("launchkey: midi rimasto %d (atteso 0: pad tolti, CC 21 preso dalla mappa), focus B %s, A spento %s, manopola su b_cutoff %s, tasto fader 3 -> slot C %s\n",
+                     midiLeft, bFocus ? "ok" : "ERRORE", aOff ? "ok" : "ERRORE", bind != nullptr ? "ok" : "ERRORE", proc.focusSlot() == 2 ? "ok" : "ERRORE");
+        proc.params.getParameter ("on")->setValueNotifyingHost (1.f);
+        proc.setFocusSlot (0);
+    }
     std::unique_ptr<juce::AudioProcessorEditor> ed (proc.createEditor());
     juce::MessageManager::getInstance()->runDispatchLoopUntil (400);
     juce::File out (juce::File::getCurrentWorkingDirectory().getChildFile (argc > 1 ? argv[1] : "northpiedmont5.png"));

@@ -7,6 +7,7 @@
 #include "Engine.h"
 #include "Nl4Import.h"
 #include "MBStudioMidi.h"
+#include "MBStudioLaunchkey.h"
 
 namespace np5
 {
@@ -86,6 +87,7 @@ public:
     juce::AudioProcessorValueTreeState params;
     juce::MidiKeyboardState keyboardState;
     mbstudio::midi::MidiMapper midiMap { *this, "NorthPiedmont5" };
+    mbstudio::midi::LaunchkeyMk2 launchkey;     // pad, tondi e tasti dei fader della Launchkey MK2, con le luci dei pad
     juce::String currentName { "INIT" };          // nome dello slot in modifica (per il pannello)
     std::atomic<int> voiceMask { 0 }, slotActivity { 0 };
     std::atomic<float> lfo1Shown { 0.f }, lfo2Shown { 0.f }, wheelUi { 0.f }, tempoShown { 120.f };
@@ -124,6 +126,10 @@ private:
     std::vector<float> plain;
     float wheelMidi = 0, lastVelocity = .8f;
     juce::AudioBuffer<float> scratch;
+    juce::MidiBuffer filtered;
+    int padFlash = 0;
+    void setupLaunchkey();
+    std::array<juce::StringArray, 4> banksFor (int slot) const;
     std::array<std::array<int, 128>, np5::numSlots> sentNote {};       // nota mandata a ogni slot per ogni tasto
     juce::Random random;
 

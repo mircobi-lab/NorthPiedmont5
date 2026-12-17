@@ -57,6 +57,9 @@ public:
     ~MidiMapper() override;
 
     void setBanks (std::array<juce::StringArray, 4> banksAtoD);
+    // cambia i banchi tenendo le assegnazioni: chi era legato a banco[b][i] passa al nuovo banco[b][i]
+    // (plugin multitimbrici: le manopole seguono lo slot in modifica). Thread dei messaggi.
+    void retargetBanks (std::array<juce::StringArray, 4> banksAtoD);
 
     // ---- thread audio
     void process (juce::MidiBuffer&) noexcept;

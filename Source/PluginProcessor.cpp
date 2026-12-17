@@ -272,11 +272,15 @@ NorthPiedmontProcessor::NorthPiedmontProcessor()
     for (auto& s : sentNote) s.fill (-1);
     presets = factoryPresets();
     for (auto& s : synth) s.prepare (44100.0);
-    midiMap.setBanks ({ juce::StringArray { "cutoff", "res", "envamt", "drive", "l1rate", "l1amt", "modamt", "oscmix" },
-                        juce::StringArray { "fa", "fd", "fs", "fr", "aa", "ad", "as", "ar" },
-                        juce::StringArray { "glide", "l2rate", "l2amt", "meamt", "fxamt", "dlymix", "dlyfb", "volume" },
-                        juce::StringArray { "osc2semi", "osc2fine", "pw", "mea", "med", "gain", "dlytime", "dlybright" } });
+    midiMap.setBanks (banksFor (0));
     midiMap.loadDefault();
+    // nessuna assegnazione salvata: sceglie il profilo dal controller collegato (Launchkey MK2, Launch Control XL...)
+    {
+        juce::StringArray ports;
+        for (const auto& d : juce::MidiInput::getAvailableDevices()) ports.add (d.name);
+        midiMap.autoSelectFromPorts (ports);
+    }
+    setupLaunchkey();
     for (int s = 1; s < numSlots; ++s) names[(size_t) s] = "INIT";
     setCurrentProgram (1);
 }
@@ -290,6 +294,7 @@ void NorthPiedmontProcessor::prepareToPlay (double sampleRate, int block)
 {
     for (int s = 0; s < numSlots; ++s) { synth[s].prepare (sampleRate); synth[s].setChord (chordMask[(size_t) s].load()); }
     scratch.setSize (2, juce::jmax (512, block));
+    filtered.ensureSize (8192);
     for (auto& s : sentNote) s.fill (-1);
 }
 
@@ -319,7 +324,66 @@ void NorthPiedmontProcessor::setFocusSlot (int s)
 {
     if (editSource.load() >= 0) endMorphEdit();
     focus = juce::jlimit (0, numSlots - 1, s);
+    midiMap.retargetBanks (banksFor (focus.load()));      // manopole e fader seguono lo slot in modifica
     slotsChanged();
+}
+
+std::array<juce::StringArray, 4> NorthPiedmontProcessor::banksFor (int s) const
+{
+    auto bank = [s] (std::initializer_list<const char*> ids) { juce::StringArray a; for (auto* id : ids) a.add (pid (s, id)); return a; };
+    return { bank ({ "cutoff", "res", "envamt", "drive", "l1rate", "l1amt", "modamt", "oscmix" }),
+             bank ({ "fa", "fd", "fs", "fr", "aa", "ad", "as", "ar" }),
+             bank ({ "glide", "l2rate", "l2amt", "meamt", "fxamt", "dlymix", "dlyfb", "volume" }),
+             bank ({ "osc2semi", "osc2fine", "pw", "mea", "med", "gain", "dlytime", "dlybright" }) };
+}
+
+// Launchkey MK2: riga alta dei pad = slot A-D, Impulse 1-3, PANIC; riga bassa = ON degli slot A-D, ARP, ACCORDO,
+// MUTA, suono successivo. Tondi = suono precedente/successivo. Tasti dei fader 1-4 = slot A-D, 5-8 = ON degli slot.
+void NorthPiedmontProcessor::setupLaunchkey()
+{
+    using LK = mbstudio::midi::LaunchkeyMk2;
+    auto toggle = [this] (const juce::String& id)
+    {
+        if (auto* p = params.getParameter (id)) { p->beginChangeGesture(); p->setValueNotifyingHost (p->getValue() > .5f ? 0.f : 1.f); p->endChangeGesture(); }
+    };
+    auto step = [this] (int dir) { setCurrentProgram (juce::jlimit (0, getNumPrograms() - 1, current + dir)); };
+    launchkey.onControl = [this, toggle, step] (int c, bool down)
+    {
+        if (c >= 4 && c <= 6)   // Impulse: momentanei
+        {
+            if (auto* p = params.getParameter ("imp" + juce::String (c - 3))) { p->beginChangeGesture(); p->setValueNotifyingHost (down ? 1.f : 0.f); p->endChangeGesture(); }
+            return;
+        }
+        if (! down) return;
+        if (c >= 0 && c <= 3) setFocusSlot (c);
+        else if (c == 7) { requestPanic(); keyboardState.allNotesOff (0); padFlash = 8; }
+        else if (c >= 8 && c <= 11) toggle (pid (c - 8, "on"));
+        else if (c == 12) toggle (pid (focus.load(), "arpon"));
+        else if (c == 13) toggle (pid (focus.load(), "chordmem"));
+        else if (c == 14) mutate (mutVary);
+        else if (c == 15 || c == LK::roundDown) step (1);
+        else if (c == LK::roundUp) step (-1);
+        else if (c >= LK::faderButton0 && c < LK::faderButton0 + 4) setFocusSlot (c - LK::faderButton0);
+        else if (c >= LK::faderButton0 + 4 && c < LK::faderButton0 + 8) toggle (pid (c - LK::faderButton0 - 4, "on"));
+    };
+    launchkey.colourFor = [this] (int pad)
+    {
+        auto on = [this] (const juce::String& id) { return params.getRawParameterValue (id)->load() > .5f; };
+        const int fs = focus.load();
+        if (pad <= 3)
+        {
+            if (pad == fs) return (int) LK::blue;
+            if (! on (pid (pad, "on"))) return (int) LK::off;
+            return (slotActivity.load() >> pad) & 1 ? (int) LK::green : (int) LK::greenDim;
+        }
+        if (pad <= 6) return on ("imp" + juce::String (pad - 3)) ? (int) LK::amber : (int) LK::amberDim;
+        if (pad == 7) { if (padFlash > 0) { --padFlash; return (int) LK::red; } return (int) LK::redDim; }
+        if (pad <= 11) return on (pid (pad - 8, "on")) ? (int) LK::green : (int) LK::redDim;
+        if (pad == 12) return on (pid (fs, "arpon")) ? (int) LK::green : (int) LK::greyDim;
+        if (pad == 13) return on (pid (fs, "chordmem")) ? (int) LK::amber : (int) LK::greyDim;
+        if (pad == 14) return (int) LK::purple;
+        return (int) LK::blueDim;
+    };
 }
 
 // ============================================================================================ audio
@@ -350,6 +414,14 @@ void NorthPiedmontProcessor::processBlock (juce::AudioBuffer<float>& buffer, juc
     juce::ScopedNoDenormals nd;
     const int n = buffer.getNumSamples();
     buffer.clear();
+    // comandi della Launchkey MK2 (pad, tondi, tasti dei fader): non suonano e non vanno al MIDI Learn
+    if (launchkey.isConnected())
+    {
+        filtered.clear();
+        for (const auto meta : midi)
+            if (! launchkey.capture (meta.getMessage())) filtered.addEvent (meta.getMessage(), meta.samplePosition);
+        midi.swapWith (filtered);
+    }
     keyboardState.processNextMidiBuffer (midi, 0, n, true);
     midiMap.process (midi);
     if (panicRequested.exchange (false)) { for (auto& s : synth) s.panic(); for (auto& s : sentNote) s.fill (-1); }
@@ -880,6 +952,7 @@ void NorthPiedmontProcessor::setStateInformation (const void* data, int size)
     if (auto* mm = xml->getChildByName ("MIDIMAP")) midiMap.fromValueTree (juce::ValueTree::fromXml (*mm));
     if (auto* c = xml->getChildByName (params.state.getType())) replaceAll (juce::ValueTree::fromXml (*c));
     if (auto* m = xml->getChildByName ("MORPH")) morphFromTree (juce::ValueTree::fromXml (*m), -1);
+    midiMap.retargetBanks (banksFor (focus.load()));
     slotsChanged();
 }
 

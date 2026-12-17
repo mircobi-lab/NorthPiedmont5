@@ -50,6 +50,22 @@ La conversione è un'approssimazione, perché il motore e le tavole d'onda di No
 
 Il formato dei file non è pubblicato da Clavia. La lettura si basa sugli appunti del progetto [nlconvert di daneos](https://github.com/daneos/nlconvert) (`doc/nl4s.md` e `doc/nl4_wavetable.ods`, consultati il 17 dicembre 2026). Rispetto a quegli appunti, nei file salvati da Nord Sound Manager i dati partono 20 byte prima, e nelle performance gli slot partono ai byte -13, 302, 617 e 932 della stessa tabella, con i quattro slot accesi segnati nei bit 2-5 del byte 0x1A. Queste posizioni le ho ricavate e controllate su 396 programmi e 115 performance: tutti i valori restano nei limiti previsti.
 
+## Novation Launchkey MK2 (25, 49, 61)
+
+Quando il plugin si apre e non ha ancora assegnazioni, sceglie da solo il profilo LAUNCHKEY MK2 se trova la tastiera; altrimenti lo scegli dal tasto CONTROLLER. Le manopole e i fader comandano sempre lo slot in modifica.
+
+- Manopole 1-8: frequenza, risonanza, inviluppo e drive del filtro, velocità e quantità dell'LFO 1, OSC MOD, OSC MIX.
+- Fader 1-8: attacco, decadimento, sostegno e rilascio dell'inviluppo del filtro e dell'amplificatore. Fader master: MASTER.
+- Pad, riga alta: slot A, B, C, D (blu quello in modifica, verde se suona), IMPULSE 1, 2, 3 (tenere premuto), PANIC.
+- Pad, riga bassa: ON degli slot A-D, ARP e ACCORDO dello slot in modifica, MUTA, suono successivo.
+- Tondi: suono precedente e successivo. Tasti sotto i fader 1-4: slot A-D; 5-8: ON degli slot A-D.
+
+Perché funzioni la tastiera deve stare in modo Basic: i LED INCONTROL di manopole, fader e pad devono essere spenti (si spengono col tasto InControl). In Ableton Live, se la Launchkey è scelta come superficie di controllo, Live usa la porta InControl e si prende manopole e luci: per usarla con NorthPiedmont5 togli la superficie di controllo nelle preferenze MIDI di Live e lascia acceso solo "Track" sulla porta "Launchkey MIDI".
+
+Le luci dei pad vanno direttamente alla porta InControl della tastiera, perché un plugin non ha un'uscita MIDI verso l'hardware. Le manopole della Launchkey MK2 non hanno anelli di LED: il ritorno è sul pannello. Le manopole sono assolute, quindi un parametro si aggancia quando la manopola passa per il suo valore (dopo un cambio di slot o di suono va girata fino a lì).
+
+Da controllare sull'esemplare: il canale dei pad (10 di fabbrica secondo la documentazione Novation dei modelli successivi) e i colori della tavolozza, che la guida del programmatore mostra solo come immagine. Fonte: Launchkey MK2 Programmer's Reference Guide v1.01 di Focusrite, letta il 17 dicembre 2026.
+
 ## Il pannello
 
 Prima fila:
