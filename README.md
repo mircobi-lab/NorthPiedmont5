@@ -21,25 +21,54 @@ Su Mac il plugin non è firmato da Apple. Dopo averlo copiato, nel Terminale:
 xattr -dr com.apple.quarantine ~/Library/Audio/Plug-Ins/VST3/NorthPiedmont5.vst3 ~/Library/Audio/Plug-Ins/Components/NorthPiedmont5.component /Applications/NorthPiedmont5.app
 ```
 
+## Quattro slot
+
+Come lo strumento originale, NorthPiedmont5 ha quattro slot, A, B, C e D, ognuno con un suono completo: oscillatori, filtro, inviluppi, LFO, arpeggiatore ed effetti. Nella striscia SLOT:
+
+- il tasto con la lettera sceglie lo slot che il pannello mostra e modifica (LED blu);
+- ON accende lo slot; il LED verde accanto si accende quando lo slot sta suonando;
+- CANALE (OMNI o 1-16), TASTI (nota più bassa e più alta) e OTTAVA valgono per lo slot in modifica: con i canali si suonano gli slot da tracce diverse della DAW, con i tasti si divide la tastiera.
+
+Ogni slot ha 20 voci sue. Le Impulse Morph, la ruota, il MASTER, il BPM e PANIC valgono per tutti gli slot. SALVA salva il suono dello slot in modifica (`.np5`), SALVA PERF. salva i quattro slot insieme (`.np5p`), e il menu PERFORMANCE le richiama.
+
+## Caricare i suoni del Nord Lead 4
+
+CARICA legge anche i file del Nord Lead 4 che possiedi:
+
+- un programma `.nl4s` va nello slot in modifica;
+- una performance `.nl4p` riempie i quattro slot e accende quelli che erano accesi;
+- un banco `.nl4sbundle` o `.nl4pbundle`, o un archivio `.zip` che li contiene (anche zip dentro zip, come i banchi di fabbrica scaricati dal sito Nord), viene convertito tutto in una volta. I suoni finiscono in `Documenti/MBStudio91/NorthPiedmont5/Importati` e compaiono nel menu dei suoni e in quello delle performance, un sottomenu per ogni banco.
+
+Il plugin non contiene suoni Nord o di altri autori: legge solo i file che gli dai.
+
+La conversione è un'approssimazione, perché il motore e le tavole d'onda di NorthPiedmont5 sono diversi da quelli originali:
+
+- le 128 tavole d'onda dell'originale diventano la tavola della stessa famiglia (analogiche, campane, classiche, digitali, elettriche, formanti, organi, pianoforti) tra le quattro di NorthPiedmont5;
+- tempi degli inviluppi, velocità degli LFO, frequenza del filtro e quantità sono convertiti in proporzione, non misurati sullo strumento;
+- non vengono letti i morph (ruota, velocity, Impulse), i pattern, l'arpeggiatore agganciato al clock, il ritardo del vibrato, la divisione della tastiera e i canali MIDI delle performance: gli slot accesi suonano tutti su tutta la tastiera;
+- la ripetizione del delay è letta solo in parte.
+
+Il formato dei file non è pubblicato da Clavia. La lettura si basa sugli appunti del progetto [nlconvert di daneos](https://github.com/daneos/nlconvert) (`doc/nl4s.md` e `doc/nl4_wavetable.ods`, consultati il 17 dicembre 2026). Rispetto a quegli appunti, nei file salvati da Nord Sound Manager i dati partono 20 byte prima, e nelle performance gli slot partono ai byte -13, 302, 617 e 932 della stessa tabella, con i quattro slot accesi segnati nei bit 2-5 del byte 0x1A. Queste posizioni le ho ricavate e controllate su 396 programmi e 115 performance: tutti i valori restano nei limiti previsti.
+
 ## Il pannello
 
 Prima fila:
 
 - **VOCE**: modo POLY (20 voci), LEGATO (glide solo tra note legate), MONO, UNISON 1, 2 e 3 (2, 3 o 4 voci per nota, allargate nello stereo). GLIDE, DETUNE dell'unison, escursione del BEND. ACCORDO con SET: tieni un accordo, premi SET, e ogni tasto suonerà quell'accordo trasportato.
-- **LFO 1**: triangolo, quadra e quattro denti di sega (dritto, rovescio e due morbidi). Destinazioni filtro, OSC MOD, OSC MIX, altezza dell'OSC 2, ampiezza, quantità dell'FX. CLOCK lo aggancia al tempo, KBD SYNC lo fa ripartire alla prima nota.
+- **LFO 1**: triangolo, quadra e quattro denti di sega (dritto, rovescio e due morbidi). Destinazioni filtro, OSC MOD, OSC MIX, altezza dell'OSC 2, ampiezza, quantità dell'FX, larghezza d'impulso. La quantità può essere positiva o negativa. CLOCK lo aggancia al tempo, KBD SYNC lo fa ripartire alla prima nota.
 - **ARPEGGIATORE**: su, giù, su/giù, casuale, POLY (tutto l'accordo a ogni passo), da 1 a 4 ottave, durata della nota. Col CLOCK segue il tempo dell'host, altrimenti il BPM interno.
 - **OSC 1**: sinusoide, triangolo, sega, impulso fisso (50, 25, 10%), PWM e 32 tavole in otto famiglie: analogiche, campane, classiche, digitali, elettriche, formanti, organi, pianoforti. Lo schermo mostra la forma scelta. Le quattro FORMANTI (vocali A, E, I, O) restano alla stessa frequenza su tutta la tastiera, come succede alla voce.
 - **OSC MOD** (l'OSC 2 agisce sull'OSC 1): FM 1 (modulazione di fase dalla sinusoide dell'OSC 2), FM 2 (dalla forma vera dell'OSC 2, più ruvida), FM 3 (FM esponenziale, più analogica), SYNC MORB (l'OSC 1 inverte la direzione a ogni ciclo dell'OSC 2: sync senza salti), SYNC DURO (con correzione anti-aliasing del salto). Nei due sync la quantità alza l'OSC 1 fino a 3 e 4 ottave.
-- **OSC 2**: triangolo, sega, impulso, PWM, rumore. Con il rumore SEMITONI regola il colore e FINE la risonanza. KBD OFF lo stacca dalla tastiera. OSC MIX dosa i due oscillatori.
+- **OSC 2**: triangolo, sega, impulso, PWM, rumore, sinusoide, impulso 25 e 10%. SEMITONI va da -60 a +60. Con il rumore SEMITONI regola il colore e FINE la risonanza. KBD OFF lo stacca dalla tastiera. OSC MIX dosa i due oscillatori.
 - **AMPLIFICATORE**: ADSR, velocity, livello. Accanto, i LED delle 20 voci.
 
 Seconda fila:
 
-- **LFO 2**: quadra, sega, sega rovescia, rumore filtrato, casuale a gradini. Destinazioni filtro, OSC MOD, altezza OSC 1+2, altezza OSC 2, pan, larghezza d'impulso.
-- **MOD ENV**: attacco e decadimento/rilascio, quantità positiva o negativa. Destinazioni OSC MIX, OSC MOD, altezza OSC 1+2, altezza OSC 2, FX, quantità dell'LFO 2. DA IMPULSE lo fa ripartire quando premi un tasto Impulse Morph.
+- **LFO 2**: quadra, sega, sega rovescia, rumore filtrato, casuale a gradini, triangolo. Destinazioni filtro, OSC MOD, altezza OSC 1+2, altezza OSC 2, pan, larghezza d'impulso, altezza OSC 1, quantità dell'FX.
+- **MOD ENV**: attacco e decadimento/rilascio, quantità positiva o negativa. Destinazioni OSC MIX, OSC MOD, altezza OSC 1+2, altezza OSC 2, FX, quantità dell'LFO 2, altezza OSC 1. DA IMPULSE lo fa ripartire quando premi un tasto Impulse Morph.
 - **FILTRO**: LP 12, LP 24, LP 48, LADDER M (scala a transistor), LADDER TB (tre poli con la reazione presa dopo un passa alto, risonanza sottile e bassi pieni), BP 24, HP 24. Inviluppo positivo o negativo, drive graduale, velocity sulla quantità d'inviluppo, inseguimento della tastiera OFF, 1/3, 2/3, 1/1.
 - **INVILUPPO FILTRO**: ADSR.
-- **FX**: CRUSH, DRIVE, TALK 1 e TALK 2 (vocali A-E-I-O-U con formanti maschili e femminili), COMP, COMB. La quantità si può muovere con LFO 1, MOD ENV e morph. Accanto il VOLUME generale.
+- **FX**: CRUSH, DRIVE, TALK 1 e TALK 2 (vocali A-E-I-O-U con formanti maschili e femminili), COMP, COMB. La quantità si può muovere con LFO 1, LFO 2, MOD ENV e morph. Accanto il MASTER, il volume generale di tutti gli slot.
 - **DELAY / RIVERBERO**: delay fino a 1,4 s (anche a tempo, con ping pong) oppure riverbero ROOM, STAGE, HALL con coda, brillanza e dry/wet.
 
 In basso:
@@ -54,7 +83,7 @@ In basso:
 
 ## Cosa manca rispetto allo strumento originale
 
-- Un solo strato di suono: lo strumento originale ha 4 slot multitimbrici con split e layer. Per ora si ottiene la stessa cosa con quattro istanze nella DAW.
+- Le voci non sono condivise: l'originale divide 20 voci tra i quattro slot, qui ogni slot ne ha 20.
 - Mancano i 128 pattern che sostituiscono le forme degli LFO e la memoria delle Performance.
 - Il morph della velocity usa la velocity dell'ultima nota per tutte le voci, non nota per nota.
 - Clavia non pubblica come sono fatti dentro i tre modi FM, il sync morbido e i filtri ladder: qui sono un'interpretazione MBStudio91, descritta sopra.

@@ -662,6 +662,7 @@ void Synth::lfoTick (int n)
                 break;
             }
             case l2Random: y = lfo2Hold; break;
+            case l2Tri: y = 1.f - 4.f * std::fabs (p - .5f); break;
             default: break;
         }
         lfo2Out = clampf (y, -1, 1);
@@ -851,10 +852,12 @@ float Synth::renderVoice (Voice& x, const Mods& m)
     const float l2 = m.lfo2 * l2a;
     const float base = x.pitch + x.detune + m.bendSemis + prm.tune;
     float p1 = base, p2 = (prm.osc2KbdOff ? 60.f : base) + prm.osc2Semi + prm.osc2Fine;
-    const float pitchDepth1 = prm.lfo1Amt * prm.lfo1Amt * 24.f, pitchDepth2 = l2a * l2a * 24.f;
+    const float pitchDepth1 = prm.lfo1Amt * std::fabs (prm.lfo1Amt) * 24.f, pitchDepth2 = l2a * std::fabs (l2a) * 24.f;
     if (prm.lfo1Dest == l1dOsc2) p2 += m.lfo1 * pitchDepth1;
     if (prm.lfo2Dest == l2dOsc12) { p1 += m.lfo2 * pitchDepth2; p2 += m.lfo2 * pitchDepth2; }
     if (prm.lfo2Dest == l2dOsc2) p2 += m.lfo2 * pitchDepth2;
+    if (prm.lfo2Dest == l2dOsc1) p1 += m.lfo2 * pitchDepth2;
+    if (prm.meDest == medOsc1) p1 += me * std::fabs (me) * 48.f;
     if (prm.meDest == medOsc12) { p1 += me * std::fabs (me) * 48.f; p2 += me * std::fabs (me) * 48.f; }
     if (prm.meDest == medOsc2) p2 += me * std::fabs (me) * 48.f;
     float modAmt = prm.oscModAmt;
@@ -868,6 +871,7 @@ float Synth::renderVoice (Voice& x, const Mods& m)
     mix = clamp01 (mix);
     float pwT = prm.pw;
     if (prm.lfo2Dest == l2dPw) pwT += l2 * .45f;
+    if (prm.lfo1Dest == l1dPw) pwT += l1 * .45f;
     pwT = clampf (pwT, .03f, .97f);
     x.pwSm += .01f * (pwT - x.pwSm);
 
@@ -881,6 +885,9 @@ float Synth::renderVoice (Voice& x, const Mods& m)
         case o2Tri: o2 = wt.read (Wavetables::tTri, lev2, x.ph2); break;
         case o2Saw: o2 = wt.read (Wavetables::tSaw, lev2, x.ph2); break;
         case o2Pulse: o2 = wt.read (Wavetables::tSquare, lev2, x.ph2); break;
+        case o2Sine: o2 = wt.read (Wavetables::tSine, lev2, x.ph2); break;
+        case o2Pulse25: o2 = wt.read (Wavetables::tPulse25, lev2, x.ph2); break;
+        case o2Pulse10: o2 = wt.read (Wavetables::tPulse10, lev2, x.ph2); break;
         case o2Pwm: o2 = wt.read (Wavetables::tSaw, lev2, x.ph2) - wt.read (Wavetables::tSaw, lev2, x.ph2 + x.pwSm) + (2.f * x.pwSm - 1.f); o2 *= .7f; break;
         case o2Noise:
         {
@@ -946,7 +953,7 @@ float Synth::renderVoice (Voice& x, const Mods& m)
 
     // ---- AMPLIFICATORE
     float amp = ae * (1.f - prm.ampVel * (1.f - x.vel));
-    if (prm.lfo1Dest == l1dAmp) amp *= 1.f - prm.lfo1Amt * (.5f - .5f * m.lfo1);
+    if (prm.lfo1Dest == l1dAmp) amp *= 1.f - std::fabs (prm.lfo1Amt) * (.5f - .5f * m.lfo1 * (prm.lfo1Amt < 0 ? -1.f : 1.f));
     return y * amp * x.level;
 }
 
@@ -985,6 +992,7 @@ void Synth::render (float* left, float* right, int n)
         // effetto: quantita' modulata da LFO 1 e MOD ENV
         float amt = prm.fxAmt;
         if (prm.lfo1Dest == l1dFx) amt += lfo1Out * prm.lfo1Amt * .5f;
+        if (prm.lfo2Dest == l2dFx) amt += lfo2Out * prm.lfo2Amt * .5f;
         if (prm.meDest == medFx) amt += meFx;
         const float lvl = prm.gain * prm.gain * .8f;
         for (int i = 0; i < c; ++i) { left[done + i] *= lvl; right[done + i] *= lvl; }

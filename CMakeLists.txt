@@ -29,7 +29,7 @@ else()
 endif()
 
 # Motore senza JUCE: serve anche allo strumento di prova
-add_library(np5_engine STATIC Source/Engine.cpp)
+add_library(np5_engine STATIC Source/Engine.cpp Source/Nl4Import.cpp)
 target_include_directories(np5_engine PUBLIC Source)
 target_compile_definitions(np5_engine PUBLIC _USE_MATH_DEFINES)
 

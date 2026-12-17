@@ -7,7 +7,7 @@ using namespace np5;
 
 namespace
 {
-constexpr int W = 1500, H = 600;
+constexpr int W = 1500, H = 648;
 constexpr int knobPitch = 62, knobW = 58, knobH = 66, btnH = 24, gap = 14;
 const char* amber = "ffffb020";
 const char* blue = "ff3d8bff";
@@ -55,13 +55,11 @@ void WaveDisplay::paint (juce::Graphics& g)
 NorthPiedmontEditor::Knob* NorthPiedmontEditor::knob (const char* id, const juce::String& label)
 {
     auto* k = knobs.add (new Knob());
-    k->id = id; k->label = label;
+    k->base = id; k->label = label;
     k->s.setTextBoxStyle (juce::Slider::TextBoxBelow, false, 54, 16);
     if (auto* p = dynamic_cast<juce::RangedAudioParameter*> (proc.params.getParameter (id)))
-        if (p->getNormalisableRange().start < 0 && p->getNormalisableRange().end > 0 && juce::String (id) != "osc2semi") k->s.getProperties().set ("bipolar", true);
+        if (p->getNormalisableRange().start < 0 && p->getNormalisableRange().end > 0) k->s.getProperties().set ("bipolar", true);
     addAndMakeVisible (k->s);
-    k->a = ui::attach<APVTS::SliderAttachment> (proc.params, id, k->s);
-    mbstudio::midi::tag (k->s, id);
     return k;
 }
 
@@ -71,9 +69,8 @@ juce::Component* NorthPiedmontEditor::toggle (const char* id, const juce::String
     t->b.setButtonText (text);
     t->b.setClickingTogglesState (true);
     t->b.getProperties().set ("ledColour", led);
+    t->base = id;
     addAndMakeVisible (t->b);
-    t->a = ui::attach<APVTS::ButtonAttachment> (proc.params, id, t->b);
-    mbstudio::midi::tag (t->b, id);
     return &t->b;
 }
 
@@ -90,10 +87,36 @@ juce::Component* NorthPiedmontEditor::choice (const char* id)
             }
         else c->c.addItemList (p->choices, 1);
     }
+    c->base = id;
     addAndMakeVisible (c->c);
-    c->a = ui::attach<APVTS::ComboBoxAttachment> (proc.params, id, c->c);
-    mbstudio::midi::tag (c->c, id);
     return &c->c;
+}
+
+void NorthPiedmontEditor::attachAll()
+{
+    const int s = proc.focusSlot();
+    for (auto* k : knobs) { k->a.reset(); const auto id = pid (s, k->base); k->a = ui::attach<APVTS::SliderAttachment> (proc.params, id, k->s); mbstudio::midi::tag (k->s, id); }
+    for (auto* t : toggles) { t->a.reset(); const auto id = pid (s, t->base); t->a = ui::attach<APVTS::ButtonAttachment> (proc.params, id, t->b); mbstudio::midi::tag (t->b, id); }
+    for (auto* c : choices) { c->a.reset(); const auto id = pid (s, c->base); c->a = ui::attach<APVTS::ComboBoxAttachment> (proc.params, id, c->c); mbstudio::midi::tag (c->c, id); }
+    for (int k = 0; k < 4; ++k) slotButton[k].setToggleState (k == s, juce::dontSendNotification);
+    lastFocus = s;
+    repaint();
+}
+
+void NorthPiedmontEditor::showMessage (const juce::String& m) { message = m; messageTicks = 25 * 6; repaint(); }
+
+void NorthPiedmontEditor::loadChosen (const juce::File& f)
+{
+    const auto ext = f.getFileExtension().toLowerCase();
+    if (ext == ".zip" || ext == ".nl4sbundle" || ext == ".nl4pbundle")
+    {
+        const auto r = proc.importArchive (f);
+        if (r.error.isNotEmpty()) showMessage (r.error);
+        else showMessage ("IMPORTATI " + juce::String (r.programs) + " PROGRAMMI E " + juce::String (r.performances) + " PERFORMANCE");
+        scanLibrary();
+    }
+    else if (! proc.loadFile (f)) showMessage ("FILE NON RICONOSCIUTO");
+    refreshPresets();
 }
 
 NorthPiedmontEditor::NorthPiedmontEditor (NorthPiedmontProcessor& p)
@@ -104,28 +127,81 @@ NorthPiedmontEditor::NorthPiedmontEditor (NorthPiedmontProcessor& p)
     // ---- intestazione
     addAndMakeVisible (presetBox);
     presetBox.setTitle ("Suoni");
-    presetBox.onChange = [this] { const int id = presetBox.getSelectedId(); if (id > 0 && id - 1 != proc.getCurrentProgram()) { proc.setCurrentProgram (id - 1); repaint(); } };
+    presetBox.onChange = [this]
+    {
+        const int id = presetBox.getSelectedId();
+        if (id >= 1000 && id - 1000 < (int) programFiles.size()) proc.loadFile (programFiles[(size_t) (id - 1000)]);
+        else if (id > 0 && id <= proc.getNumPrograms()) proc.setCurrentProgram (id - 1);
+        refreshPresets();
+    };
+    addAndMakeVisible (perfBox);
+    perfBox.setTitle ("Performance");
+    perfBox.onChange = [this]
+    {
+        const int id = perfBox.getSelectedId();
+        if (id > 0 && id - 1 < (int) perfFiles.size()) proc.loadFile (perfFiles[(size_t) (id - 1)]);
+        refreshPresets();
+    };
     for (auto* b : { &prevButton, &nextButton, &loadButton, &saveButton, &panicButton }) addAndMakeVisible (*b);
     prevButton.setTitle ("Suono precedente"); nextButton.setTitle ("Suono successivo");
-    prevButton.onClick = [this] { proc.setCurrentProgram (juce::jmax (0, proc.getCurrentProgram() - 1)); refreshPresets(); repaint(); };
-    nextButton.onClick = [this] { proc.setCurrentProgram (juce::jmin (proc.getNumPrograms() - 1, proc.getCurrentProgram() + 1)); refreshPresets(); repaint(); };
+    // < > scorrono i suoni dell'elenco (fabbrica e libreria)
+    auto step = [this] (int dir)
+    {
+        std::vector<int> ids;
+        for (int i = 0; i < proc.getNumPrograms(); ++i) ids.push_back (i + 1);
+        for (size_t i = 0; i < programFiles.size(); ++i) ids.push_back (1000 + (int) i);
+        auto it = std::find (ids.begin(), ids.end(), presetBox.getSelectedId());
+        int pos = it == ids.end() ? (dir > 0 ? -1 : (int) ids.size()) : (int) (it - ids.begin());
+        pos = juce::jlimit (0, (int) ids.size() - 1, pos + dir);
+        presetBox.setSelectedId (ids[(size_t) pos], juce::sendNotificationSync);
+    };
+    prevButton.onClick = [step] { step (-1); };
+    nextButton.onClick = [step] { step (1); };
     panicButton.getProperties().set ("led", true);
     panicButton.getProperties().set ("ledColour", "ffff3b30");
     panicButton.onClick = [this] { proc.requestPanic(); proc.keyboardState.allNotesOff (0); panicFlash = 13; };
     saveButton.onClick = [this]
     {
-        chooser = std::make_unique<juce::FileChooser> ("Salva suono NorthPiedmont5", presetFolder().getChildFile (proc.currentName.toLowerCase().removeCharacters ("*").trim() + ".np5"), "*.np5");
+        chooser = std::make_unique<juce::FileChooser> ("Salva il suono dello slot " + slotName (proc.focusSlot()),
+                                                       presetFolder().getChildFile (proc.currentName.toLowerCase().removeCharacters ("*").trim() + ".np5"), "*.np5");
         chooser->launchAsync (juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::warnAboutOverwriting, [this] (const juce::FileChooser& fc)
-        { if (fc.getResult() != juce::File()) proc.savePreset (fc.getResult().withFileExtension ("np5")); repaint(); });
+        { if (fc.getResult() != juce::File()) { proc.savePreset (fc.getResult().withFileExtension ("np5")); scanLibrary(); refreshPresets(); } });
     };
+    savePerfButton.onClick = [this]
+    {
+        chooser = std::make_unique<juce::FileChooser> ("Salva la performance (4 slot)", presetFolder().getChildFile ("performance.np5p"), "*.np5p");
+        chooser->launchAsync (juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::warnAboutOverwriting, [this] (const juce::FileChooser& fc)
+        { if (fc.getResult() != juce::File()) { proc.savePerformance (fc.getResult().withFileExtension ("np5p")); scanLibrary(); refreshPresets(); } });
+    };
+    addAndMakeVisible (savePerfButton);
+    loadButton.setTooltip ("Suoni NorthPiedmont5 (.np5, .np5p) e del Nord Lead 4 (.nl4s, .nl4p, banchi .nl4sbundle/.nl4pbundle e archivi .zip)");
     loadButton.onClick = [this]
     {
-        chooser = std::make_unique<juce::FileChooser> ("Carica suono NorthPiedmont5", presetFolder(), "*.np5");
+        chooser = std::make_unique<juce::FileChooser> ("Carica un suono, una performance o un banco", presetFolder(),
+                                                       "*.np5;*.np5p;*.nl4s;*.nl4p;*.nl4sbundle;*.nl4pbundle;*.zip");
         chooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles, [this] (const juce::FileChooser& fc)
-        { if (fc.getResult().existsAsFile()) proc.loadPreset (fc.getResult()); repaint(); });
+        { if (fc.getResult().existsAsFile()) loadChosen (fc.getResult()); });
     };
+    // SLOT A-D: il tasto sceglie lo slot da modificare, ON lo accende
+    for (int k = 0; k < 4; ++k)
+    {
+        slotButton[k].setButtonText (slotName (k));
+        slotButton[k].setTitle ("Modifica lo slot " + slotName (k));
+        slotButton[k].getProperties().set ("led", true);
+        slotButton[k].getProperties().set ("ledColour", blue);
+        slotButton[k].onClick = [this, k] { proc.setFocusSlot (k); attachAll(); refreshPresets(); };
+        addAndMakeVisible (slotButton[k]);
+        slotOn[k].setButtonText ("ON");
+        slotOn[k].setClickingTogglesState (true);
+        slotOn[k].getProperties().set ("ledColour", "ff3ee05c");
+        slotOnAtt[k] = ui::attach<APVTS::ButtonAttachment> (proc.params, pid (k, "on"), slotOn[k]);
+        mbstudio::midi::tag (slotOn[k], pid (k, "on"));
+        addAndMakeVisible (slotOn[k]);
+    }
     addAndMakeVisible (midiButtons);
 
+    // ---- striscia degli slot: canale, zona della tastiera, ottava dello slot in modifica
+    stripControls = { choice ("chan"), choice ("lokey"), choice ("hikey"), choice ("oct") };
     // ---- prima fila, nell'ordine del pannello originale
     chordSetButton.setTooltip ("Tieni un accordo e premi SET: ogni tasto suonera' quell'accordo con ACCORDO acceso");
     chordSetButton.onClick = [this] { proc.requestChordSet(); };
@@ -150,7 +226,7 @@ NorthPiedmontEditor::NorthPiedmontEditor (NorthPiedmontProcessor& p)
     sections.push_back ({ "FILTRO", 310, 1, { knob ("cutoff", "FREQUENZA"), knob ("res", "RISONANZA"), knob ("envamt", "INVILUPPO"), knob ("drive", "DRIVE"),
                                               knob ("velenv", "VEL. INV.") }, { choice ("ftype"), choice ("kbd") }, 2 });
     sections.push_back ({ "INVILUPPO FILTRO", 250, 1, { knob ("fa", "ATTACCO"), knob ("fd", "DECADIM."), knob ("fs", "SOSTEGNO"), knob ("fr", "RILASCIO") }, {} });
-    sections.push_back ({ "FX", 130, 1, { knob ("fxamt", QUANTITA), knob ("volume", "VOLUME") }, { choice ("fxtype") }, 1 });
+    sections.push_back ({ "FX", 130, 1, { knob ("fxamt", QUANTITA), knob ("volume", "MASTER") }, { choice ("fxtype") }, 1 });
     sections.push_back ({ "DELAY / RIVERBERO", 250, 1, { knob ("dlytime", "TEMPO"), knob ("dlyfb", "CODA"), knob ("dlybright", "BRILLANZA"), knob ("dlymix", "DRY/WET") },
                           { toggle ("dlyon", "ON"), choice ("dlytype"), toggle ("dlysync", "CLOCK", blue), toggle ("pingpong", "PING PONG", amber) }, 2 });
 
@@ -209,6 +285,8 @@ NorthPiedmontEditor::NorthPiedmontEditor (NorthPiedmontProcessor& p)
     addAndMakeVisible (keyboard);
 
     addAndMakeVisible (midiOverlay);
+    attachAll();
+    scanLibrary();
     refreshPresets();
     setSize (W, H);
     ui::makeAccessible (*this);
@@ -223,18 +301,60 @@ NorthPiedmontEditor::~NorthPiedmontEditor()
     setLookAndFeel (nullptr);
 }
 
+void NorthPiedmontEditor::scanLibrary()
+{
+    programFiles.clear(); perfFiles.clear();
+    for (const auto& e : juce::RangedDirectoryIterator (presetFolder(), true, "*.np5;*.np5p", juce::File::findFiles))
+        (e.getFile().hasFileExtension ("np5p") ? perfFiles : programFiles).push_back (e.getFile());
+    auto byPath = [] (const juce::File& a, const juce::File& b) { return a.getFullPathName().compareNatural (b.getFullPathName()) < 0; };
+    std::sort (programFiles.begin(), programFiles.end(), byPath);
+    std::sort (perfFiles.begin(), perfFiles.end(), byPath);
+}
+
 void NorthPiedmontEditor::refreshPresets()
 {
+    // gruppo di un file: "I MIEI SUONI" se sta nella cartella principale, altrimenti il nome del banco importato
+    auto group = [] (const juce::File& f)
+    {
+        auto dir = f.getParentDirectory();
+        if (dir == presetFolder()) return juce::String ("I MIEI SUONI");
+        if (dir.getFileName() == "Programmi" || dir.getFileName() == "Performance") dir = dir.getParentDirectory();
+        return ui::upper (dir.getFileName());
+    };
+    auto fill = [&] (const std::vector<juce::File>& files, int firstId, juce::PopupMenu* root)
+    {
+        juce::String curGroup; juce::PopupMenu sub;
+        auto flush = [&] { if (curGroup.isNotEmpty() && sub.getNumItems() > 0) root->addSubMenu (curGroup, sub); sub = {}; };
+        for (size_t i = 0; i < files.size(); ++i)
+        {
+            const auto gname = group (files[i]);
+            if (gname != curGroup) { flush(); curGroup = gname; }
+            sub.addItem (firstId + (int) i, ui::upper (files[i].getFileNameWithoutExtension()));
+        }
+        flush();
+    };
     presetBox.clear (juce::dontSendNotification);
-    presetBox.addSectionHeading ("MBSTUDIO91");
+    auto* root = presetBox.getRootMenu();
+    root->addSectionHeader ("MBSTUDIO91");
     for (int i = 0; i < proc.getNumPrograms(); ++i)
-        presetBox.addItem (juce::String (i + 1).paddedLeft ('0', 2) + "  " + proc.getProgramName (i), i + 1);
-    presetBox.setSelectedId (proc.getCurrentProgram() + 1, juce::dontSendNotification);
+        root->addItem (i + 1, juce::String (i + 1).paddedLeft ('0', 2) + "  " + proc.getProgramName (i));
+    if (! programFiles.empty()) { root->addSeparator(); fill (programFiles, 1000, root); }
+    presetBox.setText (slotName (proc.focusSlot()) + "  " + proc.slotSoundName (proc.focusSlot()), juce::dontSendNotification);
+
+    perfBox.clear (juce::dontSendNotification);
+    if (perfFiles.empty()) perfBox.getRootMenu()->addItem (-1, "NESSUNA PERFORMANCE: CARICA UN BANCO", false);
+    else fill (perfFiles, 1, perfBox.getRootMenu());
+    perfBox.setText ("PERFORMANCE", juce::dontSendNotification);
+    lastChange = proc.changeCount.load();
+    repaint();
 }
 
 void NorthPiedmontEditor::timerCallback()
 {
-    if (presetBox.getSelectedId() != proc.getCurrentProgram() + 1) refreshPresets();
+    if (proc.changeCount.load() != lastChange) refreshPresets();
+    if (proc.focusSlot() != lastFocus) attachAll();
+    if (messageTicks > 0 && --messageTicks == 0) repaint();
+    if (proc.slotActivity.load() != lastActivity) { lastActivity = proc.slotActivity.load(); repaint (stripArea); }
     if (panicFlash > 0) { --panicFlash; panicButton.setToggleState (panicFlash > 0, juce::dontSendNotification); }
     for (int k = 0; k < 3; ++k)
     {
@@ -244,12 +364,12 @@ void NorthPiedmontEditor::timerCallback()
     const int m = proc.voiceMask.load();
     if (m != lastMask) { lastMask = m; repaint (ledArea); }
     bool morphChanged = false;
-    for (auto* k : knobs) { const bool h = proc.hasMorph (k->id); if (h != k->morphLed) { k->morphLed = h; morphChanged = true; } }
+    for (auto* k : knobs) { const bool h = proc.hasMorph (pid (proc.focusSlot(), k->base)); if (h != k->morphLed) { k->morphLed = h; morphChanged = true; } }
     const int e = proc.morphEditSource();
     if (e != lastEdit) { lastEdit = e; morphEditBox.setSelectedId (e + 2, juce::dontSendNotification); morphChanged = true; }
     if (morphChanged) repaint();
     if (std::abs (proc.tempoShown.load() - lastTempo) > .05f) { lastTempo = proc.tempoShown.load(); repaint (sections[2].area.withHeight (20)); }
-    waveDisplay.setWave (juce::roundToInt (proc.params.getRawParameterValue ("osc1wave")->load()));
+    waveDisplay.setWave (juce::roundToInt (proc.params.getRawParameterValue (pid (proc.focusSlot(), "osc1wave"))->load()));
     repaint (sections[1].area.withHeight (20)); repaint (sections[6].area.withHeight (20));   // LED degli LFO
 }
 
@@ -287,6 +407,24 @@ void NorthPiedmontEditor::resized()
     r.removeFromTop (10);
     r.removeFromBottom (18);
     bottomPanel = r.removeFromBottom (118);
+    r.removeFromBottom (12);
+    stripArea = r.removeFromBottom (30);
+    {
+        auto a = stripArea;
+        a.removeFromLeft ((int) ui::chipWidth ("SLOT", 16.f) + 24);
+        for (int k = 0; k < 4; ++k)
+        {
+            slotButton[k].setBounds (a.removeFromLeft (52).reduced (0, 2)); a.removeFromLeft (4);
+            slotOn[k].setBounds (a.removeFromLeft (56).reduced (0, 2)); a.removeFromLeft (14);
+        }
+        a.removeFromLeft (64);       // scritta CANALE
+        stripControls[0]->setBounds (a.removeFromLeft (120).reduced (0, 3)); a.removeFromLeft (14 + 48);   // scritta TASTI
+        stripControls[1]->setBounds (a.removeFromLeft (72).reduced (0, 3)); a.removeFromLeft (22);
+        stripControls[2]->setBounds (a.removeFromLeft (72).reduced (0, 3)); a.removeFromLeft (14);
+        stripControls[3]->setBounds (a.removeFromLeft (92).reduced (0, 3)); a.removeFromLeft (20);
+        savePerfButton.setBounds (a.removeFromRight (110).reduced (0, 2)); a.removeFromRight (8);
+        perfBox.setBounds (a.reduced (0, 2));
+    }
     {
         auto b = bottomPanel;
         auto left = b.removeFromLeft (440);
@@ -369,6 +507,16 @@ void NorthPiedmontEditor::paint (juce::Graphics& g)
             ui::paintEngravedLine (g, { (float) s.area.getRight() + gap / 2.f, (float) s.area.getY() + 4.f },
                                       { (float) s.area.getRight() + gap / 2.f, (float) s.area.getBottom() - 4.f });
     }
+    // striscia degli slot
+    ui::paintEngravedLine (g, { 20.f, (float) stripArea.getY() - 6.f }, { (float) W - 20.f, (float) stripArea.getY() - 6.f });
+    ui::paintChip (g, { (float) stripArea.getX(), (float) stripArea.getCentreY() - 8.f, ui::chipWidth ("SLOT", 16.f) + 14.f, 16.f }, "SLOT", 16.f);
+    for (int k = 0; k < 4; ++k)   // LED verde: lo slot sta suonando
+        ui::paintLed (g, { (float) slotOn[k].getRight() + 7.f, (float) stripArea.getCentreY() }, 3.f, C::ledGreen, (lastActivity >> k) & 1 ? 1.f : 0.f);
+    auto label = [&] (juce::Component* c, const juce::String& t, float w)
+    { ui::paintPrinted (g, { (float) c->getX() - w - 6.f, (float) stripArea.getY(), w, (float) stripArea.getHeight() }, t, 13.f, juce::Justification::centredRight, C::printDim); };
+    label (stripControls[0], "CANALE " + slotName (proc.focusSlot()), 58.f);
+    label (stripControls[1], "TASTI", 40.f);
+    label (stripControls[2], "-", 12.f);
     // pannello in basso
     ui::paintEngravedLine (g, { 20.f, (float) bottomPanel.getY() - 6.f }, { (float) W - 20.f, (float) bottomPanel.getY() - 6.f });
     ui::paintChip (g, { (float) wheelArea.getX(), (float) wheelArea.getY(), ui::chipWidth ("MOD", 16.f) + 14.f, 16.f }, "MOD", 16.f);
@@ -393,6 +541,8 @@ void NorthPiedmontEditor::paint (juce::Graphics& g)
 
 void NorthPiedmontEditor::paintOverChildren (juce::Graphics& g)
 {
+    if (messageTicks > 0)
+        ui::paintPrinted (g, { (float) W / 2.f - 300.f, (float) stripArea.getY() - 22.f, 600.f, 16.f }, message, 13.f, juce::Justification::centred, C::ledAmber);
     // modifica del morph: cornice ambra intorno al pannello, come un tasto tenuto premuto
     if (proc.morphEditSource() >= 0)
     {

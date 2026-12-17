@@ -16,13 +16,13 @@ namespace np5
 // ---- elenchi (l'ordine deve restare uguale a quello dei parametri) --------------------------------
 enum VoiceMode { vmPoly = 0, vmLegato, vmMono, vmUni1, vmUni2, vmUni3 };
 enum OscMod { omFm1 = 0, omFm2, omFm3, omSoftSync, omHardSync };
-enum Osc2Wave { o2Tri = 0, o2Saw, o2Pulse, o2Pwm, o2Noise };
+enum Osc2Wave { o2Tri = 0, o2Saw, o2Pulse, o2Pwm, o2Noise, o2Sine, o2Pulse25, o2Pulse10 };
 enum FilterType { ftLp12 = 0, ftLp24, ftLp48, ftLadderM, ftLadderTb, ftBp, ftHp };
 enum Lfo1Wave { l1Tri = 0, l1Square, l1Saw, l1SawInv, l1SawSoft, l1SawInvSoft };
-enum Lfo1Dest { l1dFilter = 0, l1dOscMod, l1dOscMix, l1dOsc2, l1dAmp, l1dFx };
-enum Lfo2Wave { l2Square = 0, l2Saw, l2SawInv, l2Noise, l2Random };
-enum Lfo2Dest { l2dFilter = 0, l2dOscMod, l2dOsc12, l2dOsc2, l2dPan, l2dPw };
-enum ModEnvDest { medOscMix = 0, medOscMod, medOsc12, medOsc2, medFx, medLfo2 };
+enum Lfo1Dest { l1dFilter = 0, l1dOscMod, l1dOscMix, l1dOsc2, l1dAmp, l1dFx, l1dPw };
+enum Lfo2Wave { l2Square = 0, l2Saw, l2SawInv, l2Noise, l2Random, l2Tri };
+enum Lfo2Dest { l2dFilter = 0, l2dOscMod, l2dOsc12, l2dOsc2, l2dPan, l2dPw, l2dOsc1, l2dFx };
+enum ModEnvDest { medOscMix = 0, medOscMod, medOsc12, medOsc2, medFx, medLfo2, medOsc1 };
 enum ArpMode { amUp = 0, amDown, amUpDown, amRandom, amPoly };
 enum FxType { fxOff = 0, fxCrush, fxDrive, fxTalk1, fxTalk2, fxComp, fxComb };
 enum DelayType { dtDelay = 0, dtRoom, dtStage, dtHall };
@@ -40,6 +40,7 @@ struct Params
     // VOCE
     int voiceMode = vmPoly; float glide = 0, uniDetune = .5f, bendRange = 2; bool chordMem = false;
     // LFO 1 e arpeggiatore
+    // quantita' degli LFO: -1..1
     int lfo1Wave = l1Tri; float lfo1Rate = .55f, lfo1Amt = 0; int lfo1Dest = l1dFilter; bool lfo1Sync = false, lfo1KeySync = false;
     bool arpOn = false; int arpMode = amUp, arpRange = 1; float arpRate = .5f; bool arpSync = true; float arpGate = .5f;
     float bpm = 120;                         // clock interno, se l'host non manda il tempo
