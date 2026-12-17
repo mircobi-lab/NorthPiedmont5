@@ -62,7 +62,7 @@ private:
     std::vector<Section> sections;
     WaveDisplay waveDisplay { proc };
 
-    juce::ComboBox presetBox, perfBox;
+    juce::ComboBox bankBox, presetBox, perfBox;
     juce::TextButton prevButton { "<" }, nextButton { ">" }, loadButton { "CARICA" }, saveButton { "SALVA" }, panicButton { "PANIC" };
     juce::TextButton savePerfButton { "SALVA PERF." };
     juce::TextButton chordSetButton { "SET" };
@@ -77,7 +77,7 @@ private:
     mbstudio::midi::MidiLearnOverlay midiOverlay { proc.midiMap };
     std::unique_ptr<juce::FileChooser> chooser;
 
-    std::vector<juce::File> programFiles, perfFiles;
+    std::vector<juce::File> perfFiles;
     std::vector<juce::Component*> stripControls;
     juce::Rectangle<int> header, ledArea, stripArea, bottomPanel, impulseArea, morphArea, mutateArea, wheelArea;
     int panicFlash = 0, lastMask = -1, lastEdit = -2, lastFocus = -1, lastChange = -1, lastActivity = -1;

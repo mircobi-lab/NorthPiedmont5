@@ -114,6 +114,8 @@ void NorthPiedmontEditor::loadChosen (const juce::File& f)
         if (r.error.isNotEmpty()) showMessage (r.error);
         else showMessage ("IMPORTATI " + juce::String (r.programs) + " PROGRAMMI E " + juce::String (r.performances) + " PERFORMANCE");
         scanLibrary();
+        // il banco appena importato diventa quello scelto, pronto da scorrere con < >
+        if (const int b = proc.bankOfFolder (r.folder); b > 0) { proc.selectBank (b); proc.loadBankItem (b, 0); }
     }
     else if (! proc.loadFile (f)) showMessage ("FILE NON RICONOSCIUTO");
     refreshPresets();
@@ -130,8 +132,16 @@ NorthPiedmontEditor::NorthPiedmontEditor (NorthPiedmontProcessor& p)
     presetBox.onChange = [this]
     {
         const int id = presetBox.getSelectedId();
-        if (id >= 1000 && id - 1000 < (int) programFiles.size()) proc.loadFile (programFiles[(size_t) (id - 1000)]);
-        else if (id > 0 && id <= proc.getNumPrograms()) proc.setCurrentProgram (id - 1);
+        if (id > 0) proc.loadBankItem (proc.currentBank(), id - 1);
+        refreshPresets();
+    };
+    addAndMakeVisible (bankBox);
+    bankBox.setTitle ("Banco di suoni");
+    bankBox.setTooltip ("Banco di suoni: MBSTUDIO91, i tuoi suoni e i banchi importati. < e > scorrono il banco scelto");
+    bankBox.onChange = [this]
+    {
+        const int b = bankBox.getSelectedId() - 1;
+        if (b >= 0 && b != proc.currentBank()) { proc.selectBank (b); proc.loadBankItem (b, 0); }
         refreshPresets();
     };
     addAndMakeVisible (perfBox);
@@ -145,16 +155,7 @@ NorthPiedmontEditor::NorthPiedmontEditor (NorthPiedmontProcessor& p)
     for (auto* b : { &prevButton, &nextButton, &loadButton, &saveButton, &panicButton }) addAndMakeVisible (*b);
     prevButton.setTitle ("Suono precedente"); nextButton.setTitle ("Suono successivo");
     // < > scorrono i suoni dell'elenco (fabbrica e libreria)
-    auto step = [this] (int dir)
-    {
-        std::vector<int> ids;
-        for (int i = 0; i < proc.getNumPrograms(); ++i) ids.push_back (i + 1);
-        for (size_t i = 0; i < programFiles.size(); ++i) ids.push_back (1000 + (int) i);
-        auto it = std::find (ids.begin(), ids.end(), presetBox.getSelectedId());
-        int pos = it == ids.end() ? (dir > 0 ? -1 : (int) ids.size()) : (int) (it - ids.begin());
-        pos = juce::jlimit (0, (int) ids.size() - 1, pos + dir);
-        presetBox.setSelectedId (ids[(size_t) pos], juce::sendNotificationSync);
-    };
+    auto step = [this] (int dir) { proc.stepSound (dir); refreshPresets(); };
     prevButton.onClick = [step] { step (-1); };
     nextButton.onClick = [step] { step (1); };
     panicButton.getProperties().set ("led", true);
@@ -303,12 +304,10 @@ NorthPiedmontEditor::~NorthPiedmontEditor()
 
 void NorthPiedmontEditor::scanLibrary()
 {
-    programFiles.clear(); perfFiles.clear();
-    for (const auto& e : juce::RangedDirectoryIterator (presetFolder(), true, "*.np5;*.np5p", juce::File::findFiles))
-        (e.getFile().hasFileExtension ("np5p") ? perfFiles : programFiles).push_back (e.getFile());
-    auto byPath = [] (const juce::File& a, const juce::File& b) { return a.getFullPathName().compareNatural (b.getFullPathName()) < 0; };
-    std::sort (programFiles.begin(), programFiles.end(), byPath);
-    std::sort (perfFiles.begin(), perfFiles.end(), byPath);
+    proc.scanLibrary();
+    perfFiles.clear();
+    for (const auto& e : juce::RangedDirectoryIterator (presetFolder(), true, "*.np5p", juce::File::findFiles)) perfFiles.push_back (e.getFile());
+    std::sort (perfFiles.begin(), perfFiles.end(), [] (const juce::File& a, const juce::File& b) { return a.getFullPathName().compareNatural (b.getFullPathName()) < 0; });
 }
 
 void NorthPiedmontEditor::refreshPresets()
@@ -333,13 +332,19 @@ void NorthPiedmontEditor::refreshPresets()
         }
         flush();
     };
+    // banchi: fabbrica, i miei suoni, banchi importati, ognuno col numero dei suoni
+    bankBox.clear (juce::dontSendNotification);
+    const auto& banks = proc.soundBanks();
+    for (int b = 0; b < (int) banks.size(); ++b)
+        bankBox.addItem (banks[(size_t) b].name + "  (" + juce::String (proc.bankSize (b)) + ")", b + 1);
+    bankBox.setSelectedId (proc.currentBank() + 1, juce::dontSendNotification);
+    // suoni del banco scelto, numerati come sullo strumento
     presetBox.clear (juce::dontSendNotification);
-    auto* root = presetBox.getRootMenu();
-    root->addSectionHeader ("MBSTUDIO91");
-    for (int i = 0; i < proc.getNumPrograms(); ++i)
-        root->addItem (i + 1, juce::String (i + 1).paddedLeft ('0', 2) + "  " + proc.getProgramName (i));
-    if (! programFiles.empty()) { root->addSeparator(); fill (programFiles, 1000, root); }
-    presetBox.setText (slotName (proc.focusSlot()) + "  " + proc.slotSoundName (proc.focusSlot()), juce::dontSendNotification);
+    const int nb = proc.bankSize (proc.currentBank());
+    for (int i = 0; i < nb; ++i)
+        presetBox.addItem (juce::String (i + 1).paddedLeft ('0', nb >= 100 ? 3 : 2) + "  " + proc.bankItemName (proc.currentBank(), i), i + 1);
+    presetBox.setText (slotName (proc.focusSlot()) + "  " + (proc.currentItem() >= 0 ? juce::String (proc.currentItem() + 1).paddedLeft ('0', 2) + "  " : juce::String())
+                       + proc.slotSoundName (proc.focusSlot()), juce::dontSendNotification);
 
     perfBox.clear (juce::dontSendNotification);
     if (perfFiles.empty()) perfBox.getRootMenu()->addItem (-1, "NESSUNA PERFORMANCE: CARICA UN BANCO", false);
@@ -400,8 +405,10 @@ void NorthPiedmontEditor::resized()
         saveButton.setBounds (h.removeFromRight (74).withSizeKeepingCentre (74, 28)); h.removeFromRight (6);
         loadButton.setBounds (h.removeFromRight (84).withSizeKeepingCentre (84, 28)); h.removeFromRight (12);
         nextButton.setBounds (h.removeFromRight (30).withSizeKeepingCentre (30, 28));
-        presetBox.setBounds (h.removeFromRight (250).withSizeKeepingCentre (250, 28));
+        presetBox.setBounds (h.removeFromRight (220).withSizeKeepingCentre (220, 28));
         prevButton.setBounds (h.removeFromRight (30).withSizeKeepingCentre (30, 28));
+        h.removeFromRight (8);
+        bankBox.setBounds (h.removeFromRight (180).withSizeKeepingCentre (180, 28));
         h.removeFromRight (14);
     }
     r.removeFromTop (10);
@@ -477,7 +484,7 @@ void NorthPiedmontEditor::resized()
 void NorthPiedmontEditor::paint (juce::Graphics& g)
 {
     ui::paintChassis (g, getLocalBounds());
-    ui::paintBrand (g, header.withWidth (juce::jmin (520, prevButton.getX() - 40)).reduced (0, 8).toFloat(), "NORTHPIEDMONT5");
+    ui::paintBrand (g, header.withWidth (juce::jmin (520, bankBox.getX() - 24)).reduced (0, 11).toFloat(), "NORTHPIEDMONT5");
     // LED delle 20 voci
     {
         auto a = ledArea.toFloat();

@@ -281,6 +281,7 @@ NorthPiedmontProcessor::NorthPiedmontProcessor()
         midiMap.autoSelectFromPorts (ports);
     }
     setupLaunchkey();
+    scanLibrary();
     for (int s = 1; s < numSlots; ++s) names[(size_t) s] = "INIT";
     setCurrentProgram (1);
 }
@@ -346,7 +347,7 @@ void NorthPiedmontProcessor::setupLaunchkey()
     {
         if (auto* p = params.getParameter (id)) { p->beginChangeGesture(); p->setValueNotifyingHost (p->getValue() > .5f ? 0.f : 1.f); p->endChangeGesture(); }
     };
-    auto step = [this] (int dir) { setCurrentProgram (juce::jlimit (0, getNumPrograms() - 1, current + dir)); };
+    auto step = [this] (int dir) { stepSound (dir); };
     launchkey.onControl = [this, toggle, step] (int c, bool down)
     {
         if (c >= 4 && c <= 6)   // Impulse: momentanei
@@ -384,6 +385,82 @@ void NorthPiedmontProcessor::setupLaunchkey()
         if (pad == 14) return (int) LK::purple;
         return (int) LK::blueDim;
     };
+}
+
+// ============================================================================================ banchi
+void NorthPiedmontProcessor::scanLibrary()
+{
+    const juce::String keep = bankIndex < (int) banks.size() ? banks[(size_t) bankIndex].name : juce::String ("MBSTUDIO91");
+    banks.clear();
+    banks.push_back ({ "MBSTUDIO91", {} });
+    std::vector<juce::File> files;
+    for (const auto& e : juce::RangedDirectoryIterator (presetFolder(), true, "*.np5", juce::File::findFiles)) files.push_back (e.getFile());
+    std::sort (files.begin(), files.end(), [] (const juce::File& a, const juce::File& b) { return a.getFullPathName().compareNatural (b.getFullPathName()) < 0; });
+    // nome del banco: "I MIEI SUONI" per la cartella principale, altrimenti la cartella del banco importato
+    auto group = [] (const juce::File& f)
+    {
+        auto dir = f.getParentDirectory();
+        if (dir == presetFolder()) return juce::String ("I MIEI SUONI");
+        if (dir.getFileName() == "Programmi") dir = dir.getParentDirectory();
+        return mbstudio::ui::upper (dir.getFileName().replaceCharacter ('_', ' '));
+    };
+    for (auto& f : files)
+    {
+        const auto g = group (f);
+        auto it = std::find_if (banks.begin(), banks.end(), [&] (const Bank& b) { return b.name == g; });
+        if (it == banks.end()) { banks.push_back ({ g, {} }); it = banks.end() - 1; }
+        it->files.push_back (f);
+    }
+    // "I MIEI SUONI" subito dopo la fabbrica
+    std::stable_partition (banks.begin() + 1, banks.end(), [] (const Bank& b) { return b.name == "I MIEI SUONI"; });
+    bankIndex = 0;
+    for (int i = 0; i < (int) banks.size(); ++i) if (banks[(size_t) i].name == keep) bankIndex = i;
+    itemIndex = juce::jlimit (0, juce::jmax (0, bankSize (bankIndex) - 1), itemIndex);
+    ++changeCount;
+}
+
+int NorthPiedmontProcessor::bankSize (int b) const
+{
+    if (b == 0) return (int) presets.size();
+    return b > 0 && b < (int) banks.size() ? (int) banks[(size_t) b].files.size() : 0;
+}
+
+juce::String NorthPiedmontProcessor::bankItemName (int b, int i) const
+{
+    if (b == 0) return i >= 0 && i < (int) presets.size() ? presets[(size_t) i].name : juce::String();
+    if (b < 0 || b >= (int) banks.size() || i < 0 || i >= (int) banks[(size_t) b].files.size()) return {};
+    return mbstudio::ui::upper (banks[(size_t) b].files[(size_t) i].getFileNameWithoutExtension());
+}
+
+void NorthPiedmontProcessor::selectBank (int b)
+{
+    bankIndex = juce::jlimit (0, juce::jmax (0, (int) banks.size() - 1), b);
+    itemIndex = -1;
+    ++changeCount;
+}
+
+void NorthPiedmontProcessor::loadBankItem (int b, int i)
+{
+    if (i < 0 || i >= bankSize (b)) return;
+    bankIndex = b; itemIndex = i;
+    if (b == 0) setCurrentProgram (i);
+    else loadFile (banks[(size_t) b].files[(size_t) i]);
+    ++changeCount;
+}
+
+void NorthPiedmontProcessor::stepSound (int dir)
+{
+    const int n = bankSize (bankIndex);
+    if (n <= 0) return;
+    const int next = itemIndex < 0 ? (dir > 0 ? 0 : n - 1) : (itemIndex + dir + n) % n;   // in giro dentro il banco
+    loadBankItem (bankIndex, next);
+}
+
+int NorthPiedmontProcessor::bankOfFolder (const juce::File& folder) const
+{
+    for (int b = 1; b < (int) banks.size(); ++b)
+        if (! banks[(size_t) b].files.empty() && banks[(size_t) b].files.front().isAChildOf (folder)) return b;
+    return -1;
 }
 
 // ============================================================================================ audio
@@ -711,6 +788,7 @@ void NorthPiedmontProcessor::setCurrentProgram (int k)
 {
     if (k < 0 || k >= (int) presets.size()) return;
     current = k;
+    bankIndex = 0; itemIndex = k;
     applyPreset (focus.load(), presets[(size_t) k]);
     slotsChanged();
 }

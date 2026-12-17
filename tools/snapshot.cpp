@@ -102,6 +102,16 @@ int main (int argc, char** argv)
         proc.params.getParameter ("on")->setValueNotifyingHost (1.f);
         proc.setFocusSlot (0);
     }
+    if (std::getenv ("NP5_TEST_BANK"))
+    {
+        for (int b = 0; b < (int) proc.soundBanks().size(); ++b) std::printf ("banco %d: %s (%d)\n", b, proc.soundBanks()[(size_t) b].name.toRawUTF8(), proc.bankSize (b));
+        const int b = (int) proc.soundBanks().size() - 1;
+        proc.selectBank (b); proc.loadBankItem (b, 0);
+        proc.stepSound (1); proc.stepSound (1); proc.stepSound (-1);
+        std::printf ("banco scelto %d, suono %d: %s\n", proc.currentBank(), proc.currentItem(), proc.slotSoundName (proc.focusSlot()).toRawUTF8());
+        proc.stepSound (-1); proc.stepSound (-1);
+        std::printf ("dopo due indietro (in giro): suono %d di %d\n", proc.currentItem(), proc.bankSize (b));
+    }
     std::unique_ptr<juce::AudioProcessorEditor> ed (proc.createEditor());
     juce::MessageManager::getInstance()->runDispatchLoopUntil (400);
     juce::File out (juce::File::getCurrentWorkingDirectory().getChildFile (argc > 1 ? argv[1] : "northpiedmont5.png"));

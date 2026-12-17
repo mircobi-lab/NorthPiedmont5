@@ -39,6 +39,8 @@ CARICA legge anche i file del Nord Lead 4 che possiedi:
 - una performance `.nl4p` riempie i quattro slot e accende quelli che erano accesi;
 - un banco `.nl4sbundle` o `.nl4pbundle`, o un archivio `.zip` che li contiene (anche zip dentro zip, come i banchi di fabbrica scaricati dal sito Nord), viene convertito tutto in una volta. I suoni finiscono in `Documenti/MBStudio91/NorthPiedmont5/Importati` e compaiono nel menu dei suoni e in quello delle performance, un sottomenu per ogni banco.
 
+Dopo l'importazione il banco nuovo diventa quello scelto nel menu BANCO, a sinistra dei suoni. Il menu BANCO elenca MBSTUDIO91, I MIEI SUONI e ogni banco importato con il numero dei suoni; il menu accanto mostra solo i suoni del banco scelto, e < > li scorrono in giro dentro il banco. Anche i tondi e l'ultimo pad della Launchkey MK2 scorrono il banco scelto.
+
 Il plugin non contiene suoni Nord o di altri autori: legge solo i file che gli dai.
 
 La conversione è un'approssimazione, perché il motore e le tavole d'onda di NorthPiedmont5 sono diversi da quelli originali:

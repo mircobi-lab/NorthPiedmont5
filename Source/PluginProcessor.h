@@ -69,6 +69,18 @@ public:
     void requestPanic() { panicRequested = true; }
     void requestChordSet() { chordSetRequested = true; }
 
+    // ---- banchi di suoni: 0 = MBSTUDIO91 (fabbrica), poi I MIEI SUONI e i banchi importati (thread dei messaggi)
+    struct Bank { juce::String name; std::vector<juce::File> files; };
+    void scanLibrary();
+    const std::vector<Bank>& soundBanks() const { return banks; }
+    int currentBank() const { return bankIndex; }
+    int currentItem() const { return itemIndex; }
+    int bankSize (int bank) const;
+    juce::String bankItemName (int bank, int item) const;
+    void selectBank (int bank);                    // sceglie il banco senza cambiare suono
+    void loadBankItem (int bank, int item);        // carica un suono nello slot in modifica
+    void stepSound (int dir);                      // suono precedente/successivo nel banco scelto
+    int bankOfFolder (const juce::File& folder) const;   // primo banco dentro una cartella (dopo un'importazione)
     int focusSlot() const { return focus.load(); }
     void setFocusSlot (int s);
     juce::String slotSoundName (int s) const { return names[(size_t) juce::jlimit (0, 3, s)]; }
@@ -111,6 +123,8 @@ private:
 
     np5::Synth synth[np5::numSlots];
     std::vector<np5::Preset> presets;
+    std::vector<Bank> banks;
+    int bankIndex = 0, itemIndex = 1;
     int current = 0;
     std::atomic<int> focus { 0 };
     std::array<juce::String, np5::numSlots> names;
