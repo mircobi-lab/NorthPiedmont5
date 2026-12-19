@@ -412,7 +412,7 @@ void NorthPiedmontEditor::resized()
         bankBox.setBounds (h.removeFromRight (180).withSizeKeepingCentre (180, 28));
         h.removeFromRight (14);
     }
-    r.removeFromTop (16);
+    r.removeFromTop (10);
     r.removeFromBottom (18);
     bottomPanel = r.removeFromBottom (118);
     r.removeFromBottom (12);
@@ -493,13 +493,12 @@ void NorthPiedmontEditor::paint (juce::Graphics& g)
         for (int i = 0; i < Synth::maxVoices; ++i)
             ui::paintLed (g, { a.getX() + 5.f + i * 9.2f, a.getCentreY() }, 3.2f, C::ledGreen, (lastMask >> i) & 1 ? 1.f : 0.f);
     }
-    // livrea: fascia rossa sotto l'intestazione, 6 px pieni e 4 px che sfumano verso il basso (3 a 2)
+    // livrea: linea rossa sotto l'intestazione, come una fascia verniciata (ombra scura sopra, filo di luce sotto)
     {
-        const float y = (float) header.getBottom() + 2.f, solid = 6.f, fade = 4.f;
+        const float y = (float) header.getBottom() + 3.f;
         g.setColour (juce::Colour (0xff000000).withAlpha (.7f)); g.fillRect (0.f, y - 1.f, (float) W, 1.f);
-        g.setColour (redLivery); g.fillRect (0.f, y, (float) W, solid);
-        g.setGradientFill (juce::ColourGradient (redLivery, 0.f, y + solid, redLivery.withAlpha (0.f), 0.f, y + solid + fade, false));
-        g.fillRect (0.f, y + solid, (float) W, fade);
+        g.setColour (redLivery); g.fillRect (0.f, y, (float) W, 4.f);
+        g.setColour (juce::Colours::white.withAlpha (.12f)); g.fillRect (0.f, y + 4.f, (float) W, 1.f);
     }
     for (size_t si = 0; si < sections.size(); ++si)
     {
