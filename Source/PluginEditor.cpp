@@ -10,6 +10,7 @@ namespace
 constexpr int W = 1500, H = 648;
 constexpr int knobPitch = 62, knobW = 58, knobH = 66, btnH = 24, gap = 14;
 const char* amber = "ffffb020";
+const juce::Colour redLivery (0xffc4161c);   // rosso della livrea: solo per la fascia, non per i LED
 const char* blue = "ff3d8bff";
 juce::String u8 (const char* s) { return juce::String::fromUTF8 (s); }
 const juce::String VELOCITA = u8 ("VELOCIT\xc3\x80"), QUANTITA = u8 ("QUANTIT\xc3\x80");
@@ -492,7 +493,13 @@ void NorthPiedmontEditor::paint (juce::Graphics& g)
         for (int i = 0; i < Synth::maxVoices; ++i)
             ui::paintLed (g, { a.getX() + 5.f + i * 9.2f, a.getCentreY() }, 3.2f, C::ledGreen, (lastMask >> i) & 1 ? 1.f : 0.f);
     }
-    ui::paintEngravedLine (g, { 20.f, (float) header.getBottom() + 4.f }, { (float) W - 20.f, (float) header.getBottom() + 4.f });
+    // livrea: linea rossa sotto l'intestazione, come una fascia verniciata (ombra scura sopra, filo di luce sotto)
+    {
+        const float y = (float) header.getBottom() + 3.f;
+        g.setColour (juce::Colour (0xff000000).withAlpha (.7f)); g.fillRect (0.f, y - 1.f, (float) W, 1.f);
+        g.setColour (redLivery); g.fillRect (0.f, y, (float) W, 4.f);
+        g.setColour (juce::Colours::white.withAlpha (.12f)); g.fillRect (0.f, y + 4.f, (float) W, 1.f);
+    }
     for (size_t si = 0; si < sections.size(); ++si)
     {
         auto& s = sections[si];
